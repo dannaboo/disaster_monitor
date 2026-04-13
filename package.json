@@ -1,0 +1,15 @@
+{
+  "name": "disaster-monitor",
+  "version": "1.0.0",
+  "description": "Sistema de monitoreo de desastres naturales — microservicios",
+  "private": true,
+  "scripts": {
+    "install:all": "npm install --prefix api-gateway && npm install --prefix services/auth-service && npm install --prefix services/event-service && npm install --prefix services/alert-service && npm install --prefix services/history-service",
+    "dev:gateway": "npm run dev --prefix api-gateway",
+    "dev:auth":    "npm run dev --prefix services/auth-service",
+    "dev:events":  "npm run dev --prefix services/event-service",
+    "dev:alerts":  "npm run dev --prefix services/alert-service",
+    "dev:history": "npm run dev --prefix services/history-service",
+    "start:all":   "npm start --prefix api-gateway & npm start --prefix services/auth-service & npm start --prefix services/event-service & npm start --prefix services/alert-service & npm start --prefix services/history-service"
+  }
+}
