@@ -1,3 +1,4 @@
+
 // frontend/js/dashboard.js
 // Lógica completa del dashboard: mapa, gráficas, CRUD, alertas, tiempo real
 
@@ -29,12 +30,15 @@ const CATEGORY_ICONS = {
   wildfire:   '🔥',     // incendio
   volcano:    '🌋',
   flood:      '🌊',     // inundación
+  cyclone:    '🌪️', 
   hurricane:  '🌪️',     // huracán
   drought:    '☀️',     // sequía
   landslide:  '⛰️',    // deslizamiento
   tsunami:    '🌊',
+  storm:      '⛈️',  
   storm:      '⚡',     // tormenta eléctrica
   rain:       '🌧️',    // lluvia intensa
+  drought2:   '🏜️',
   default:    '⚠️'
 };
 
@@ -112,6 +116,52 @@ function updateLiveBadge() {
   setTimeout(() => { badge.style.opacity = '1'; }, 300);
 }
 
+function getActiveMapTheme() {
+  return document.body.classList.contains('light-mode') ? 'light' : 'dark';
+}
+
+function createBaseTileLayers() {
+  return {
+    dark: L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+      attribution: '©OSM ©CARTO', subdomains: 'abcd', maxZoom: 19
+    }),
+    light: L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+      attribution: '©OSM ©CARTO', subdomains: 'abcd', maxZoom: 19
+    }),
+    satellite: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+      attribution: '©Esri ©NASA ©USGS', maxZoom: 19
+    }),
+    topo: L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png', {
+      attribution: '©OSM ©CARTO', subdomains: 'abcd', maxZoom: 19
+    })
+  };
+}
+
+function updateMapTheme() {
+  const theme = getActiveMapTheme();
+  [map, mapBig].forEach(mapInstance => {
+    if (!mapInstance || !mapInstance._baseLayers) return;
+
+    const activeEntry = Object.entries(mapInstance._baseLayers).find(([, layer]) => mapInstance.hasLayer(layer));
+    const activeKey = activeEntry ? activeEntry[0] : null;
+
+    if (activeKey === '🛰️ Satélite' || activeKey === '🗺️ Sin etiquetas') {
+      return; // no cambiar si el usuario está usando una capa temática independiente
+    }
+
+    Object.values(mapInstance._baseLayers).forEach(layer => {
+      if (mapInstance.hasLayer(layer)) {
+        mapInstance.removeLayer(layer);
+      }
+    });
+
+    const defaultLayer = theme === 'light' ? mapInstance._baseLayers['☀️ Claro'] : mapInstance._baseLayers['🌑 Oscuro'];
+    if (defaultLayer) defaultLayer.addTo(mapInstance);
+  });
+}
+
+window.updateMapTheme = updateMapTheme;
+
 // =====================================================
 // MAPA LEAFLET
 // =====================================================
@@ -150,22 +200,24 @@ function initMapBig() {
 }
 
 function addTileLayer(mapInstance) {
-  const darkLayer = L.tileLayer(
-    'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-    { attribution: '©OSM ©CARTO', subdomains: 'abcd', maxZoom: 19 }
-  );
-  const satelliteLayer = L.tileLayer(
-    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    { attribution: '©Esri ©NASA ©USGS', maxZoom: 19 }
-  );
-  const topoLayer = L.tileLayer(
-    'https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png',
-    { attribution: '©OSM ©CARTO', subdomains: 'abcd', maxZoom: 19 }
-  );
+  const baseLayers = createBaseTileLayers();
+  mapInstance._baseLayers = {
+    '🌑 Oscuro': baseLayers.dark,
+    '☀️ Claro': baseLayers.light,
+    '🛰️ Satélite': baseLayers.satellite,
+    '🗺️ Sin etiquetas': baseLayers.topo
+  };
 
-  darkLayer.addTo(mapInstance);
-  L.control.layers(
-    { '🌑 Oscuro': darkLayer, '🛰️ Satélite': satelliteLayer, '🗺️ Sin etiquetas': topoLayer },
+  const theme = getActiveMapTheme();
+  const initialLayer = theme === 'light' ? baseLayers.light : baseLayers.dark;
+  initialLayer.addTo(mapInstance);
+
+  if (mapInstance._tileControl) {
+    mapInstance._tileControl.remove();
+  }
+
+  mapInstance._tileControl = L.control.layers(
+    mapInstance._baseLayers,
     {},
     { position: 'topright', collapsed: true }
   ).addTo(mapInstance);
@@ -263,7 +315,23 @@ async function loadMapData(activeMapInstance = null) {
       const mag    = event.magnitude != null ? `<div style="margin-top:6px"><span style="background:#ef444422;color:#fca5a5;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700">M ${event.magnitude}</span></div>` : '';
       const date   = new Date(event.started_at).toLocaleDateString('es-MX', { day:'2-digit', month:'short', year:'numeric' });
       const status = { open:'#22c55e', monitoring:'#3b82f6', closed:'#6b7280' }[event.status] || '#6b7280';
-      const source = { nasa_eonet:'🛸 NASA EONET', usgs:'🔬 USGS', manual:'✏️ Manual' }[event.source] || event.source;
+      
+      // Traducción de fuente y estado para el popup
+      const sourceMap = {
+        nasa_eonet: i18n.t('map.popup.source.nasa_eonet'),
+        usgs:       i18n.t('map.popup.source.usgs'),
+        gdacs:      i18n.t('map.popup.source.gdacs'),
+        noaa:       i18n.t('map.popup.source.noaa'),
+        manual:     i18n.t('map.popup.source.manual')
+      };
+      const sourceText = sourceMap[event.source] || event.source;
+      
+      const statusMap = {
+        open:       i18n.t('map.popup.status.open'),
+        closed:     i18n.t('map.popup.status.closed'),
+        monitoring: i18n.t('map.popup.status.monitoring')
+      };
+      const statusText = statusMap[event.status] || event.status;
 
       marker.bindPopup(`
         <div style="font-family:system-ui;min-width:220px;max-width:300px;padding:4px">
@@ -277,9 +345,9 @@ async function loadMapData(activeMapInstance = null) {
           ${mag}
           ${event.location_name ? `<div style="font-size:12px;color:#d1d5db;margin-top:6px">📍 ${event.location_name}</div>` : ''}
           <div style="font-size:11px;color:#9ca3af;margin-top:6px">🕐 ${date}</div>
-          <div style="font-size:11px;color:#9ca3af;margin-top:4px">${source}</div>
+          <div style="font-size:11px;color:#9ca3af;margin-top:4px">${sourceText}</div>
           <div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px;padding-top:8px;border-top:1px solid #374151">
-            <span style="background:${status}22;color:${status};padding:2px 10px;border-radius:999px;font-size:11px;font-weight:600">${event.status.toUpperCase()}</span>
+            <span style="background:${status}22;color:${status};padding:2px 10px;border-radius:999px;font-size:11px;font-weight:600">${statusText}</span>
             <span style="font-size:11px;color:#6b7280">${Number(event.latitude).toFixed(3)}, ${Number(event.longitude).toFixed(3)}</span>
           </div>
         </div>`,
@@ -474,7 +542,7 @@ async function loadRecentAlerts() {
           <div style="font-size:12px;color:#9ca3af;margin-top:2px">${a.message.slice(0,120)}${a.message.length>120?'...':''}</div>
           <div style="font-size:11px;color:#4b5563;margin-top:4px">${new Date(a.created_at).toLocaleString('es-MX')}</div>
         </div>
-        <button class="btn btn-sm btn-secondary" onclick="markAlertRead('${a.id}')">✓</button>
+        <button class="btn btn-sm btn-secondary" onclick="markAlertRead('${a.id}')">${i18n.t('alerts.markread')}</button>
       </div>`).join('');
   } catch (err) {
     console.error('[loadRecentAlerts]', err);
@@ -501,9 +569,9 @@ async function loadAllAlerts() {
         </div>
         <div style="display:flex;gap:6px;flex-shrink:0">
           ${!a.is_read
-            ? `<button class="btn btn-sm btn-secondary" onclick="markAlertRead('${a.id}')">✓ Leída</button>`
-            : '<span style="font-size:12px;color:#4b5563">Leída</span>'}
-          <button class="btn btn-sm btn-danger" onclick="deleteAlert('${a.id}')">✕</button>
+            ? `<button class="btn btn-sm btn-secondary" onclick="markAlertRead('${a.id}')">${i18n.t('alerts.markread')}</button>`
+            : `<span style="font-size:12px;color:#4b5563">${i18n.t('alerts.read')}</span>`}
+          <button class="btn btn-sm btn-danger" onclick="deleteAlert('${a.id}')">${i18n.t('alerts.delete')}</button>
         </div>
       </div>`).join('');
   } catch (err) {
@@ -514,7 +582,7 @@ async function loadAllAlerts() {
 async function markAlertRead(id) {
   try {
     await API.patch(`/alerts/${id}/read`);
-    showToast('Alerta marcada como leída', 'success');
+    showToast(i18n.t('alerts.marked_read'), 'success');
     loadRecentAlerts();
     if (!document.getElementById('sec-alerts').classList.contains('hidden')) loadAllAlerts();
     loadOverviewStats();
@@ -524,17 +592,17 @@ async function markAlertRead(id) {
 async function markAllAlertsRead() {
   try {
     const r = await API.patch('/alerts/mark-all-read');
-    showToast(r.message, 'success');
+    showToast(i18n.t('alerts.all_read'), 'success');
     loadAllAlerts();
     loadOverviewStats();
   } catch (err) { showToast(err.message, 'error'); }
 }
 
 async function deleteAlert(id) {
-  if (!confirm('¿Eliminar esta alerta?')) return;
+  if (!confirm(i18n.t('alerts.confirm_delete'))) return;
   try {
     await API.del(`/alerts/${id}`);
-    showToast('Alerta eliminada', 'success');
+    showToast(i18n.t('alerts.deleted'), 'success');
     loadAllAlerts();
   } catch (err) { showToast(err.message, 'error'); }
 }
@@ -562,7 +630,7 @@ async function saveAlert(e) {
       level:    document.getElementById('a-level').value,
       event_id: document.getElementById('a-event').value || null
     });
-    showToast('Alerta creada', 'success');
+    showToast(i18n.t('alerts.created'), 'success');
     document.getElementById('alert-modal').classList.add('hidden');
     e.target.reset();
     loadAllAlerts();
@@ -609,14 +677,16 @@ async function loadEvents() {
         <td style="font-size:12px;color:#9ca3af">${new Date(ev.started_at).toLocaleDateString('es-MX')}</td>
         <td>
           <div style="display:flex;gap:6px">
-            <button class="btn btn-sm btn-secondary" onclick="openEventModal(${JSON.stringify(ev).replace(/"/g,'&quot;')})">Editar</button>
-            <button class="btn btn-sm btn-danger" onclick="deleteEvent('${ev.id}')">✕</button>
+            <button class="btn btn-sm btn-secondary" onclick="openEventModal(${JSON.stringify(ev).replace(/"/g,'&quot;')})">${i18n.t('events.edit')}</button>
+            <button class="btn btn-sm btn-danger" onclick="deleteEvent('${ev.id}')">${i18n.t('events.delete')}</button>
           </div>
-        </td>
-      </tr>`).join('');
+         </td>
+       `).join('');
 
+    const inicio = (eventsPage-1)*eventsLimit+1;
+    const fin = Math.min(eventsPage*eventsLimit, eventsTotal);
     document.getElementById('events-total-label').textContent =
-      `Mostrando ${(eventsPage-1)*eventsLimit+1}–${Math.min(eventsPage*eventsLimit, eventsTotal)} de ${eventsTotal}`;
+      `${i18n.t('events.showing')} ${inicio}–${fin} ${i18n.t('events.of')} ${eventsTotal}`;
     document.getElementById('btn-prev').disabled = eventsPage === 1;
     document.getElementById('btn-next').disabled = eventsPage * eventsLimit >= eventsTotal;
   } catch (err) {
@@ -668,8 +738,8 @@ async function saveEvent(e) {
     category_id:   document.getElementById('f-category').value    || null
   };
   try {
-    if (id) { await API.put(`/events/${id}`, payload);         showToast('Evento actualizado', 'success'); }
-    else    { await API.post('/events', { ...payload, source: 'manual' }); showToast('Evento creado', 'success'); }
+    if (id) { await API.put(`/events/${id}`, payload);         showToast(i18n.t('events.updated'), 'success'); }
+    else    { await API.post('/events', { ...payload, source: 'manual' }); showToast(i18n.t('events.created'), 'success'); }
     closeEventModal();
     loadEvents();
     loadMapData();
@@ -677,10 +747,10 @@ async function saveEvent(e) {
 }
 
 async function deleteEvent(id) {
-  if (!confirm('¿Eliminar este evento?')) return;
+  if (!confirm(i18n.t('events.confirm_delete'))) return;
   try {
     await API.del(`/events/${id}`);
-    showToast('Evento eliminado', 'success');
+    showToast(i18n.t('events.deleted'), 'success');
     loadEvents();
     loadMapData();
   } catch (err) { showToast(err.message, 'error'); }
@@ -745,7 +815,7 @@ async function loadHistory() {
         <td style="color:#3b82f6">${h.events_updated}</td>
         <td>${h.duration_ms}ms</td>
         <td style="font-size:12px;color:#6b7280">${new Date(h.synced_at).toLocaleString('es-MX')}</td>
-      </tr>`).join('');
+       </tr>`).join('');
   } catch (err) { console.error('[loadHistory]', err); }
 }
 
@@ -755,7 +825,7 @@ async function loadHistory() {
 async function syncNow() {
   const icon = document.getElementById('sync-icon');
   if (icon) icon.style.animation = 'spin 0.6s linear infinite';
-  showToast('Sincronizando con NASA EONET y USGS...', 'info', 5000);
+  showToast(i18n.t('toast.sync_start'), 'info', 5000);
   try {
     await API.post('/events/sync', {});
     setTimeout(async () => {
@@ -764,7 +834,7 @@ async function syncNow() {
       if (mapBig) await loadMapData(mapBig);
       await loadOverviewStats();
       if (!document.getElementById('sec-events').classList.contains('hidden')) loadEvents();
-      showToast('Sincronización completada', 'success');
+      showToast(i18n.t('toast.sync_complete'), 'success');
     }, 4000);
   } catch (err) {
     if (icon) icon.style.animation = '';
@@ -801,14 +871,33 @@ const SECTIONS = {
 };
 
 function showSection(name) {
+  // Ocultar todas las secciones
   Object.values(SECTIONS).forEach(s => document.getElementById(s.el)?.classList.add('hidden'));
   const sec = SECTIONS[name];
   document.getElementById(sec.el)?.classList.remove('hidden');
-  document.getElementById('section-title').textContent = sec.title;
-  document.getElementById('section-sub').textContent   = sec.sub;
+  
+  // Actualizar título y subtítulo con traducción
+  const titleKey = name === 'dashboard' ? 'dash.title' :
+                   name === 'map'       ? 'map.title' :
+                   name === 'events'    ? 'events.title' :
+                   name === 'alerts'    ? 'alerts.title' :
+                   name === 'timeline'  ? 'timeline.title' :
+                   name === 'stats'     ? 'stats.title' : name;
+  const subKey   = name === 'dashboard' ? 'dash.sub' :
+                   name === 'map'       ? 'dash.map.title' :
+                   name === 'events'    ? 'events.sub' :
+                   name === 'alerts'    ? 'alerts.sub' :
+                   name === 'timeline'  ? 'timeline.sub' :
+                   name === 'stats'     ? 'stats.sub' : name;
+  
+  document.getElementById('section-title').textContent = i18n.t(titleKey) || sec.title;
+  document.getElementById('section-sub').textContent   = i18n.t(subKey)   || sec.sub;
+  
+  // Resaltar botón activo en el sidebar
   document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
-  event?.currentTarget?.classList.add('active');
+  if (event && event.currentTarget) event.currentTarget.classList.add('active');
 
+  // Acciones específicas por sección
   if (name === 'map') {
     initMapBig();
     setTimeout(() => { mapBig.invalidateSize(); loadMapData(mapBig); }, 100);
@@ -818,3 +907,21 @@ function showSection(name) {
   if (name === 'timeline')   loadTimeline(30);
   if (name === 'stats')      loadHistory();
 }
+
+// Escuchar cambios de idioma y recargar la vista activa
+window.addEventListener('languageChanged', () => {
+  // Recargar la sección activa
+  const activeSection = Object.keys(SECTIONS).find(k =>
+    !document.getElementById(SECTIONS[k].el)?.classList.contains('hidden')
+  );
+  if (activeSection) showSection(activeSection);
+  
+  // Actualizar título y subtítulo del topbar (ya se hace dentro de showSection)
+  // Además, refrescar contenido dinámico que depende de traducciones
+  loadEvents();        // recarga tabla con botones traducidos
+  loadAllAlerts();     // recarga alertas con textos traducidos
+  loadRecentAlerts();  // recarga alertas recientes
+  loadMapData();       // recarga popups con textos traducidos
+  if (mapBig) loadMapData(mapBig);
+  loadOverviewStats(); // recarga gráficas (no necesitan traducción, pero por consistencia)
+});
